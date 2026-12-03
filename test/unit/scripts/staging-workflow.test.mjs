@@ -9,12 +9,41 @@ const releaseWorkflow = readFileSync(
   new URL("../../../.github/workflows/release.yml", import.meta.url),
   "utf8"
 );
+const publicUpgradeWorkflow = readFileSync(
+  new URL("../../../.github/workflows/public-upgrade.yml", import.meta.url),
+  "utf8"
+);
 const migrationCount = (directory) =>
   readdirSync(new URL(`../../../${directory}/`, import.meta.url)).filter((name) =>
     name.endsWith(".sql")
   ).length;
 
 describe("staging workflow lifecycle record", () => {
+  it("verifies and records older public source deployments before preparing their update", () => {
+    const install = publicUpgradeWorkflow.indexOf("      - name: Install the source release");
+    const record = publicUpgradeWorkflow.indexOf(
+      "      - name: Verify and record the source Worker deployment"
+    );
+    const seed = publicUpgradeWorkflow.indexOf(
+      "      - name: Create persistent source-version data"
+    );
+    const prepare = publicUpgradeWorkflow.indexOf(
+      "      - name: Prepare a public upgrade trigger and signed discovery fixture"
+    );
+    const checkpoint = publicUpgradeWorkflow.slice(record, seed);
+    expect(install).toBeGreaterThan(-1);
+    expect(record).toBeGreaterThan(install);
+    expect(seed).toBeGreaterThan(record);
+    expect(prepare).toBeGreaterThan(seed);
+    expect(checkpoint).toContain('jq -e --arg version "$SOURCE_VERSION"');
+    expect(checkpoint).toContain(".ok == true and .version == $version");
+    expect(checkpoint).toContain("--connect-timeout 2 --max-time 5");
+    expect(checkpoint).toContain("source_deadline=$((SECONDS + 300))");
+    expect(checkpoint).toContain('test "$SECONDS" -ge "$source_deadline"');
+    expect(checkpoint).toContain("recordWorkerDeployedForConfig");
+    expect(checkpoint).toContain("manifest?.worker?.deployed !== true");
+  });
+
   it("tests a populated two-phase SQL cutover around deployment", () => {
     const legacy = workflow.indexOf('set_migrations_dir "migrations-before-0014"');
     const current = workflow.indexOf('set_migrations_dir "../../../migrations"');
@@ -317,6 +346,71 @@ describe("staging workflow lifecycle record", () => {
     expect(releaseWorkflow).toContain("steps.reconcile_update_gate.outcome == 'success'");
     expect(releaseWorkflow.slice(recordPrevious, prepare)).toContain(
       "recordWorkerDeployedForConfig"
+    );
+  });
+
+  it("resets only disposable sign-in probes after public upgrade preservation checks", () => {
+    const probe = publicUpgradeWorkflow.indexOf(
+      "run: node scripts/release/staging-update-gate.mjs probe"
+    );
+    const reset = publicUpgradeWorkflow.indexOf(
+      "      - name: Reset disposable sign-in probes before final lifecycle"
+    );
+    const lifecycle = publicUpgradeWorkflow.indexOf(
+      "      - name: Verify mail, lifecycle, backup, restore, and PWA after the update"
+    );
+    expect(reset).toBeGreaterThan(probe);
+    expect(lifecycle).toBeGreaterThan(reset);
+    const step = publicUpgradeWorkflow.slice(reset, lifecycle);
+    expect(step).toContain(
+      '.accountId == $account and .d1.name == $database and .d1.ownership == "created"'
+    );
+    expect(step).toContain('database="hqbase-$DEPLOYMENT_NAME"');
+    expect(step).toContain('--remote --config "$config"');
+    expect(step).toContain("DELETE FROM rate_limits WHERE scope IN ('auth.email', 'auth.ip')");
+  });
+
+  it("builds the verified target archive before testing its PWA", () => {
+    const pwa = publicUpgradeWorkflow.indexOf(
+      "      - name: Verify candidate PWA from its signed archive"
+    );
+    const seal = publicUpgradeWorkflow.indexOf("      - name: Seal the successful upgrade receipt");
+    expect(pwa).toBeGreaterThan(-1);
+    expect(seal).toBeGreaterThan(pwa);
+    const step = publicUpgradeWorkflow.slice(pwa, seal);
+    expect(step).toContain(
+      'tar -xzf "$GITHUB_WORKSPACE/release/target/archive.tar.gz" -C "$target_source"'
+    );
+    expect(step).toContain('pnpm --dir "$target_source" install --frozen-lockfile');
+    expect(step.indexOf('pnpm --dir "$target_source" build')).toBeLessThan(
+      step.indexOf('pnpm --dir "$target_source" test:pwa')
+    );
+    expect(step).not.toContain("pnpm build");
+  });
+
+  it("requires populated remote backup and restore before sealing public receipts", () => {
+    const lifecycle = publicUpgradeWorkflow.indexOf(
+      "      - name: Verify mail, lifecycle, backup, restore, and PWA after the update"
+    );
+    const backup = publicUpgradeWorkflow.indexOf(
+      "      - name: Exercise populated remote backup and restore"
+    );
+    const seal = publicUpgradeWorkflow.indexOf("      - name: Seal the successful upgrade receipt");
+    expect(backup).toBeGreaterThan(lifecycle);
+    expect(seal).toBeGreaterThan(backup);
+    const step = publicUpgradeWorkflow.slice(backup, seal);
+    expect(step).toContain('pnpm hqbase backup --name "$DEPLOYMENT_NAME"');
+    expect(step).toContain('pnpm hqbase restore --name "$DEPLOYMENT_NAME"');
+    expect(step).toContain("INSERT INTO app_settings (key, value_json, created_at, updated_at)");
+    expect(step).toContain(String.raw`'staging-restore-probe', '{\"state\":\"before\"}'`);
+    expect(step).toContain(
+      String.raw`UPDATE app_settings SET value_json = '{\"state\":\"after\"}'`
+    );
+    expect(step).toContain(
+      "SELECT value_json FROM app_settings WHERE key = 'staging-restore-probe'"
+    );
+    expect(step).toContain(
+      String.raw`jq -e '.[0].results[0].value_json == "{\"state\":\"before\"}"'`
     );
   });
 

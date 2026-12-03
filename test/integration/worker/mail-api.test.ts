@@ -268,7 +268,7 @@ describe("HQBase Mail API", () => {
     await expect(metadata.json()).resolves.toMatchObject({
       resource: apiResource,
       authorization_servers: [`${origin}/api/auth`],
-      scopes_supported: scopes,
+      scopes_supported: [...scopes, "signatures:manage"],
       resource_name: "HQBase Mail API",
       resource_documentation: `${origin}/skills/hqbase-mail/SKILL.md`
     });
@@ -278,7 +278,7 @@ describe("HQBase Mail API", () => {
     await expect(v1Metadata.json()).resolves.toMatchObject({
       resource: v1ApiResource,
       authorization_servers: [`${origin}/api/auth`],
-      scopes_supported: scopes
+      scopes_supported: [...scopes, "signatures:manage"]
     });
 
     const rejected = await SELF.fetch(`${origin}/api/v2/messages`);
@@ -456,7 +456,8 @@ describe("HQBase Mail API", () => {
             displayName: "Support",
             receiveEnabled: true,
             sendEnabled: true,
-            isPrimary: true
+            isPrimary: true,
+            domainEnabled: true
           }
         ],
         displayName: "Support",
@@ -479,6 +480,67 @@ describe("HQBase Mail API", () => {
     expect(legacyCookie.status).toBe(200);
     const legacyBearer = await apiFetch("/api/messages", readToken);
     expect(legacyBearer.status).toBe(401);
+  });
+
+  it("reports whether each v1 mailbox address domain is active", async () => {
+    const stamp = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO mail_domains
+         (id, name, receiving_status, sending_status, dns_status, is_enabled, created_at, updated_at)
+         VALUES ('dom_api_off', 'off.example', 'ready', 'ready', 'ready', 0, ?, ?)`
+      ).bind(stamp, stamp),
+      env.DB.prepare(
+        `INSERT INTO mailboxes
+         (id, address, mail_domain_id, display_name, is_active, created_at, updated_at)
+         VALUES ('mbx_api_off', 'team@off.example', 'dom_api_off', 'Team', 1, ?, ?)`
+      ).bind(stamp, stamp),
+      grantRow("mbx_api_off")
+    ]);
+    const domainStates = async () => {
+      const response = await apiFetch("/api/v1/mailboxes", v1ReadToken);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const mailboxes = (await response.json()) as Array<{
+        id: string;
+        isActive: boolean;
+        addresses: Array<{ domainEnabled: boolean; receiveEnabled: boolean }>;
+      }>;
+      return Object.fromEntries(
+        mailboxes.map((mailbox) => [mailbox.id, mailbox.addresses[0]?.domainEnabled])
+      );
+    };
+
+    try {
+      expect(await domainStates()).toEqual({ mbx_api: true, mbx_api_off: false });
+
+      await env.DB.prepare("UPDATE mail_domains SET is_enabled = 1 WHERE id = 'dom_api_off'").run();
+      expect(await domainStates()).toEqual({ mbx_api: true, mbx_api_off: true });
+
+      const v2 = await apiFetch("/api/v2/mailboxes", readToken);
+      expect(v2.status, await v2.clone().text()).toBe(200);
+      const v2Mailboxes = (await v2.json()) as Array<Record<string, unknown>>;
+      expect(v2Mailboxes).toHaveLength(2);
+      for (const mailbox of v2Mailboxes) {
+        expect(Object.keys(mailbox).sort()).toEqual([
+          "accessLevel",
+          "address",
+          "createdAt",
+          "deletedAt",
+          "displayName",
+          "id",
+          "isActive",
+          "kind",
+          "mailDomainId",
+          "updatedAt"
+        ]);
+      }
+    } finally {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM mailbox_grants WHERE mailbox_id = 'mbx_api_off'"),
+        env.DB.prepare("DELETE FROM mailboxes WHERE id = 'mbx_api_off'"),
+        env.DB.prepare("DELETE FROM mail_domains WHERE id = 'dom_api_off'")
+      ]);
+    }
   });
 
   it("opens an access-scoped wake-only WebSocket", async () => {
@@ -663,7 +725,77 @@ describe("HQBase Mail API", () => {
 
     const attachment = await apiFetch("/api/v2/attachments/att_api", readToken);
     expect(attachment.status).toBe(200);
+    expect(attachment.headers.get("content-type")).toBe("text/plain");
     expect(await attachment.text()).toBe("hello");
+  });
+
+  it("opts v1 into v2 label payloads without changing default responses or change cursors", async () => {
+    const now = new Date().toISOString();
+    const labelId = "lbl_v1_opt_in";
+    await env.DB.prepare(
+      "INSERT INTO labels (id, name, color, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+      .bind(labelId, "Opt in", "blue", userId, now, now)
+      .run();
+    const baseline = await apiFetch("/api/v1/changes", v1ReadToken);
+    const cursor = (await baseline.json<{ nextCursor: string }>()).nextCursor;
+    expect(
+      (await apiFetch(`/api/v2/messages/msg_api/labels/${labelId}`, writeToken, { method: "PUT" }))
+        .status
+    ).toBe(200);
+    for (const path of [
+      "/messages",
+      "/messages/msg_api",
+      "/messages/msg_api/thread",
+      "/conversations",
+      `/changes?cursor=${encodeURIComponent(cursor)}`
+    ]) {
+      const join = path.includes("?") ? "&" : "?";
+      const plain = await apiFetch(`/api/v1${path}`, v1ReadToken);
+      const opted = await apiFetch(`/api/v1${path}${join}includeLabels=true`, v1ReadToken);
+      const v2 = await apiFetch(`/api/v2${path}`, readToken);
+      expect(plain.status).toBe(200);
+      expect(opted.status).toBe(200);
+      expect(v2.status).toBe(200);
+      const plainBody = await plain.json();
+      const optedBody = await opted.json();
+      expect(optedBody).toEqual(await v2.json());
+      expect(JSON.stringify(plainBody)).not.toContain('"labels":');
+      expect(JSON.stringify(optedBody)).toContain(labelId);
+      for (const value of ["false", "1"]) {
+        const disabled = await apiFetch(`/api/v1${path}${join}includeLabels=${value}`, v1ReadToken);
+        expect(await disabled.json()).toEqual(plainBody);
+      }
+    }
+    const added = await apiFetch(
+      `/api/v1/changes?cursor=${encodeURIComponent(cursor)}&includeLabels=true`,
+      v1ReadToken
+    );
+    const next = (await added.json<{ nextCursor: string }>()).nextCursor;
+    expect(
+      (
+        await apiFetch(`/api/v2/messages/msg_api/labels/${labelId}`, writeToken, {
+          method: "DELETE"
+        })
+      ).status
+    ).toBe(200);
+    const removed = await apiFetch(
+      `/api/v1/changes?cursor=${encodeURIComponent(next)}&includeLabels=true`,
+      v1ReadToken
+    );
+    await expect(removed.json()).resolves.toMatchObject({
+      changes: [
+        expect.objectContaining({
+          type: "upsert",
+          message: expect.objectContaining({ id: "msg_api", labels: [] })
+        })
+      ]
+    });
+    const filtered = await apiFetch(
+      `/api/v1/changes?includeLabels=true&labelId=${labelId}`,
+      v1ReadToken
+    );
+    expect(filtered.status).toBe(400);
   });
 
   it("returns visible content before and after separately classified reply history", async () => {
@@ -1296,6 +1428,22 @@ describe("HQBase Mail API", () => {
       const second = await apiFetch(next.slice(origin.length), readToken);
       await expect(second.json()).resolves.toMatchObject([{ id: "msg_page_2" }]);
       expect(second.headers.get("link")).toBeNull();
+    });
+
+    it("keeps v1 label membership when following next-page links", async () => {
+      const first = await apiFetch(
+        "/api/v1/messages?mailboxId=mbx_page&includeLabels=true&limit=1",
+        v1ReadToken
+      );
+      expect(first.status).toBe(200);
+      const next = nextPageUrl(first);
+      if (!next) throw new Error("Expected a v1 next-page link.");
+      expect(new URL(next).searchParams.get("includeLabels")).toBe("true");
+      const second = await apiFetch(next.slice(origin.length), v1ReadToken);
+      expect(second.status).toBe(200);
+      const rows = await second.json<Array<{ labels?: unknown[] }>>();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.labels).toEqual([]);
     });
 
     it("never lists an unreadable mailbox on any page", async () => {

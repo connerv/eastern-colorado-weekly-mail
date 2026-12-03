@@ -2,7 +2,7 @@ import type { WorkerEnv } from "../../lib/env";
 import { AppError } from "../../lib/errors";
 import { cleanupUnstoredObjects, stageOutgoingAttachments } from "./attachment-storage";
 import type { StoredOutgoingAttachment } from "./content-attachments";
-import { requireMessageSize } from "./message-size";
+import { requireMessageSize, requireSendableMessageSize } from "./message-size";
 import {
   acceptSend,
   markSendUnknown,
@@ -20,6 +20,8 @@ export async function deliverPreparedMail(
   email: Parameters<SendEmail["send"]>[0],
   attachments: StoredOutgoingAttachment[]
 ) {
+  // The callers check first. Check again here so that no caller can start an oversized send.
+  requireSendableMessageSize(email, attachments);
   requireMessageSize(email);
   await stageOutgoingAttachments(env.MAIL_OBJECTS, attachments);
   const operation = await reserveSend(env, identity, payload);

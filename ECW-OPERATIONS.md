@@ -1,13 +1,13 @@
 # ECW mail operations
 
 The live portal is https://mail.easterncoloradoweekly.com. This fork runs ECW branding on HQBase
-Stable v1.4.0. It is a custom source build, not a vendor-signed HQBase release. Keep the original
+Stable v1.4.7. It is a custom source build, not a vendor-signed HQBase release. Keep the original
 AGPL license, source link, and HQBase attribution. Review upstream Stable fixes before applying them.
 The upstream one-click updater installs official assets and can replace ECW changes.
 
 ## Outgoing size policy
 
-Cloudflare currently permits 5 MiB for a complete outgoing message to ordinary recipients.
+ECW budgets 5 MiB for a complete outgoing message.
 See https://developers.cloudflare.com/email-service/platform/limits/.
 For this deployment, attachments and inline images may total at most 3 MiB before encoding.
 A conservative message budget also counts UTF-8 bodies and headers, base64 expansion, line wrapping,

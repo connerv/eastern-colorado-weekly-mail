@@ -1,5 +1,112 @@
 # Changelog
 
+## 1.4.7
+
+### Fixed
+
+- Refuse a message that is too large to send before HQBase starts to send it. Cloudflare accepts at
+  most 25 MiB for the whole message, and attachments grow by about one third when they are sent.
+  The composer now shows **Message not sent.** with the reason, and the draft stays editable. Keep
+  attachments under about 18 MiB in total. Before, Cloudflare refused the message, the composer
+  showed **Message may have been sent.**, and the draft could not be changed. The Mail API and MCP
+  return `413 ATTACHMENTS_TOO_LARGE` for such a message.
+
+## 1.4.6
+
+### New
+
+- Add **Reply all**. When it adds a recipient that **Reply** does not, a message shows **Reply all**
+  between **Reply** and **Forward**. **To** gets the **Reply** recipients and the other **To**
+  recipients, and **Cc** gets the **Cc** recipients. HQBase removes duplicates and your own mailbox
+  addresses, and never copies **Bcc** recipients. On a reply that you already started, **Reply all**
+  adds the missing recipients and keeps your text.
+- Move conversations to Trash from the list on desktop. A **Move conversation to Trash** button
+  shows on a row when you point at it. A checkbox on each row and a select-all checkbox in the
+  header let you move many conversations at one time. HQBase shows the progress and reports how
+  many conversations moved.
+- Close the composer as soon as you select **Send**. A **Sending message…** notice shows while
+  HQBase delivers the message, then changes to **Message sent.** If sending fails, the composer
+  opens again with the reason and a **Retry** action. If delivery may already have started, HQBase
+  says **Message may have been sent.** and **Retry** never delivers a second copy.
+- Update a deployment that you installed from a terminal with `pnpm hqbase update --name <name>`.
+  Apply its saved configuration again with `pnpm hqbase redeploy --name <name>`. Run both commands
+  from a checkout of the newest stable release. A newer checkout stops with the tag to check out.
+
+### Fixed
+
+- Keep ChatGPT and other MCP clients connected after the one-hour access token expires. When a
+  client registered the `refresh_token` grant, HQBase adds `offline_access` to its `/mcp` and
+  `/mcp/full` authorization requests, so the client gets a refresh token. The consent page shows
+  **Stay connected until you revoke access**. Reconnect such a client once after the update.
+- Stop content inside `<noscript>` in a received message from showing as normal message content.
+- Update `sanitize-html`, Zod, Hono, and other dependencies to versions with security fixes.
+
+## 1.4.5
+
+### Fixed
+
+- Return `404` for a missing file under `/assets/`, `/fonts/`, `/icons/`, or `/sounds/`, not the
+  app page. HQBase 1.4.4 included this change, but Cloudflare served the app page before the Worker
+  could run. A browser or an installed app could keep that page in place of a script, and a page
+  such as Settings then failed to open. These directories now run the Worker first. Each request to
+  them counts as a Worker request; the installed app cache serves most of them.
+
+## 1.4.4
+
+### Fixed
+
+- Keep the app visible when a page or the message editor cannot open. HQBase reloads once after a
+  load failure. If the failure continues, HQBase says that it could not open the page and offers
+  **Reload**. Before, the window could stay blank until a hard reload.
+- Keep wrong files out of the installed app cache. The service worker reads each file from the
+  network and installs only when every file is correct. A missing script or style now returns
+  `404`, not the app page.
+- Let the offline page open from the installed app cache when the server redirects
+  `/offline.html`.
+
+## 1.4.3
+
+### Fixed
+
+- Let MCP clients such as ChatGPT discover the HQBase tools. The attachment file name rule in the
+  tool list now works without Unicode regular expression support. Unicode file names stay valid,
+  and unsafe characters are still rejected.
+- Declare any media type for attachment downloads in the Mail API OpenAPI documents. Generated
+  clients now accept typed files, for example PNG or PDF.
+- Update ProseMirror, the MCP SDK, Hono, and other dependencies to versions with security fixes.
+  This includes a fix for unsafe content pasted into the message editor.
+
+### New
+
+- Show `domainEnabled` on each v1 mailbox address. v1 clients can now see when an owner turns off
+  or disconnects an email domain. HQBase already stops mail for that domain. Earlier versions do
+  not send this field, so clients that support them must treat a missing value as `true`.
+
+## 1.4.2
+
+### Fixed
+
+- Keep approved offline OAuth clients connected after browser sign-out or session expiry. Token
+  expiry, revoked access, account restrictions, and password reset still end their access.
+- Correct the draft response schema so clients can read saved signatures after the original
+  signature is deleted.
+- Update Tiptap, Hono, and Vitest dependencies to versions with security fixes.
+
+### New
+
+- Let human OAuth clients create, edit, and delete signatures with the separate
+  `signatures:manage` permission. Mailbox and domain access rules still apply.
+- Let v1 clients request label membership with `includeLabels=true` in messages, conversations,
+  and changes. Existing v1 responses stay unchanged unless the client opts in.
+
+
+## 1.4.1
+
+### Fixed
+
+- Find unpublished Nightly drafts before publication so the release workflow can publish the
+  verified archive.
+
 ## 1.4.0
 
 ### New

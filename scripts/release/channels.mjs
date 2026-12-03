@@ -70,10 +70,31 @@ export async function verifiedCandidate(version) {
   return { manifest, nightlyEnvelope, versionEnvelope };
 }
 
+export function candidateRelease(version, runGh = gh) {
+  const release = JSON.parse(
+    runGh([
+      "release",
+      "view",
+      `v${version}`,
+      "--repo",
+      repository,
+      "--json",
+      "tagName,isDraft,isPrerelease"
+    ])
+  );
+  if (
+    release.tagName !== `v${version}` ||
+    typeof release.isDraft !== "boolean" ||
+    typeof release.isPrerelease !== "boolean"
+  )
+    throw new Error("Candidate release identity is invalid.");
+  return { draft: release.isDraft, prerelease: release.isPrerelease };
+}
+
 async function publish(version) {
   const before = api("releases/latest");
   const deployBefore = api("git/ref/heads/deploy").object.sha;
-  const release = api(`releases/tags/v${version}`);
+  const release = candidateRelease(version);
   if (!release.draft && !release.prerelease) throw new Error("This version is already Stable.");
   gh([
     "release",
@@ -127,13 +148,8 @@ async function publish(version) {
     const file = resolve(temporary, "nightly.json");
     writeFileSync(file, `${JSON.stringify(nightlyEnvelope)}\n`);
     gh(["release", "upload", "nightly", file, "--repo", repository, "--clobber"]);
-    const published = verifyManifest(
-      await json(`${base}/nightly/nightly.json`),
-      undefined,
-      "nightly"
-    );
-    if (published.version !== version || published.artifact.sha256 !== manifest.artifact.sha256)
-      throw new Error("Nightly pointer verification failed.");
+    const reads = await waitForNightlyPointer(manifest);
+    console.log(`Nightly pointer matched the candidate after ${reads} public reads.`);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
@@ -144,6 +160,25 @@ async function publish(version) {
     throw new Error("Stable or the Deploy Button changed during Nightly publication.");
   }
   console.log(`Nightly ${version} is verified. Stable remains ${before.tag_name}.`);
+}
+
+// GitHub can serve the replaced pointer for more than one minute after an upload.
+export const NIGHTLY_POINTER_READS = 61;
+export const NIGHTLY_POINTER_INTERVAL_MS = 5_000;
+
+export async function waitForNightlyPointer(expected, options = {}) {
+  const readManifest =
+    options.readManifest ??
+    (async () => verifyManifest(await json(`${base}/nightly/nightly.json`), undefined, "nightly"));
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; attempt < NIGHTLY_POINTER_READS; attempt += 1) {
+    const published = await readManifest();
+    const order = compareVersions(published.version, expected.version);
+    if (order === 0 && published.artifact.sha256 === expected.artifact.sha256) return attempt + 1;
+    if (order >= 0) throw new Error("Nightly pointer verification failed.");
+    if (attempt < NIGHTLY_POINTER_READS - 1) await sleep(NIGHTLY_POINTER_INTERVAL_MS);
+  }
+  throw new Error("Nightly pointer did not advance to the verified candidate.");
 }
 
 async function promote(version) {

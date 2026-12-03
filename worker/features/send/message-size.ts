@@ -1,6 +1,59 @@
 import { AppError } from "../../lib/errors";
 
-const maxMessageBytes = 5 * 1024 * 1024;
+// ECW budgets 5 MiB for a complete outgoing message.
+export const maxEncodedMessageBytes = 5 * 1024 * 1024;
+// Room for generated headers, the MIME boundaries, and the headers of each part.
+const headerReserveBytes = 64 * 1024;
+// These fields become MIME parts. Every other field becomes a message header.
+const partFields = new Set(["text", "html", "attachments"]);
+const partHeaderBytes = 512;
+
+// MIME sends attachments as base64 with a line break after every 76 characters.
+export function base64MimeBytes(bytes: number): number {
+  const encoded = Math.ceil(bytes / 3) * 4;
+  return encoded + Math.ceil(encoded / 76) * 2;
+}
+
+// The estimate assumes base64 for every part and every header, so it is never smaller than the
+// real message. Headers such as References have no length limit, so they count at their real size.
+export function estimatedMessageBytes(
+  email: MessageSizeInput,
+  attachmentBytes: readonly number[]
+): number {
+  const encoder = new TextEncoder();
+  const headers = Object.fromEntries(
+    Object.entries(email).filter(([field]) => !partFields.has(field))
+  );
+  const headerBytes = base64MimeBytes(encoder.encode(JSON.stringify(headers)).byteLength);
+  const parts = [email.text, email.html]
+    .filter((body): body is string => Boolean(body))
+    .map((body) => encoder.encode(body).byteLength)
+    .concat(attachmentBytes);
+  return parts.reduce(
+    (total, bytes) => total + base64MimeBytes(bytes) + partHeaderBytes,
+    headerReserveBytes + headerBytes
+  );
+}
+
+type MessageSizeInput = { text?: string | undefined; html?: string | undefined };
+
+// Refuse a message that Cloudflare would refuse, before HQBase stages it or reserves a send.
+export function requireSendableMessageSize(
+  email: MessageSizeInput,
+  attachments: readonly { sizeBytes: number }[]
+): void {
+  const bytes = estimatedMessageBytes(
+    email,
+    attachments.map((attachment) => attachment.sizeBytes)
+  );
+  if (bytes <= maxEncodedMessageBytes) return;
+  throw new AppError(
+    "ATTACHMENTS_TOO_LARGE",
+    "This message is too large to send. Use sharing links for larger files.",
+    413
+  );
+}
+
 const encoder = new TextEncoder();
 
 // This is a conservative preflight budget, not the provider's exact MIME serializer.
@@ -21,7 +74,7 @@ export function requireMessageSize(email: EmailMessageBuilder): void {
         encoder.encode(`${attachment.filename}${attachment.type}${attachment.contentId ?? ""}`)
           .byteLength;
   }
-  if (budget > maxMessageBytes) {
+  if (budget > maxEncodedMessageBytes) {
     throw new AppError(
       "MESSAGE_TOO_LARGE",
       "This message is too large to send. Keep attachments below 3 MiB total and use sharing links for larger files.",
