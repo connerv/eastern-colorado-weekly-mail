@@ -1,6 +1,6 @@
 # Eastern Colorado Weekly mail appearance
 
-This customer customization starts from HQBase Stable v1.4.0. It changes the webmail appearance for
+This customer customization starts from HQBase Stable v1.4.7. It changes the webmail appearance for
 Eastern Colorado Weekly. It does not change mail delivery, account recovery, mailbox permissions,
 Cloudflare authorization, or the meaning of the HQBase product and release names.
 

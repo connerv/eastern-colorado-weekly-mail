@@ -142,6 +142,16 @@ describe("HQBase release deployment", () => {
       await expect(
         loadVerifiedRelease({
           artifactFile,
+          checkedOutVersion: "1.3.0",
+          manifestFile,
+          publicKeyBase64
+        })
+      ).rejects.toThrow(
+        "HQBase 1.3.0 has not been published as a signed stable release yet. The newest signed stable release is 1.2.3. Run this command from a checkout of that release: git fetch --tags && git checkout v1.2.3"
+      );
+      await expect(
+        loadVerifiedRelease({
+          artifactFile,
           expectedVersion: "1.2.4",
           manifestFile,
           publicKeyBase64
@@ -243,6 +253,9 @@ describe("HQBase release deployment", () => {
     const prepared = prepareRequiredWorkerConfig(staleConfig);
 
     expect(prepared.assets.run_worker_first).toContain("/management/*");
+    expect(prepared.assets.run_worker_first).toEqual(
+      expect.arrayContaining(["/assets/*", "/fonts/*", "/icons/*", "/sounds/*"])
+    );
     expect(prepared.durable_objects.bindings).toEqual([
       { name: "CUSTOMER_EVENTS", class_name: "CustomerEvents" },
       { name: "MAIL_EVENTS", class_name: "MailEvents" }
@@ -544,7 +557,11 @@ describe("HQBase release deployment", () => {
         "/skills/hqbase-mailbox/SKILL.md",
         "/skills/hqbase-provisioner/SKILL.md",
         "/AGENTS.md",
-        "/agents.md"
+        "/agents.md",
+        "/assets/*",
+        "/fonts/*",
+        "/icons/*",
+        "/sounds/*"
       ]
     });
   });

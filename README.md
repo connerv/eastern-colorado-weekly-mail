@@ -1,6 +1,6 @@
 # Eastern Colorado Weekly mail customization
 
-This fork holds the ECW appearance changes based on HQBase Stable v1.4.0. See
+This fork holds the ECW appearance changes based on HQBase Stable v1.4.7. See
 [ECW-BRANDING.md](ECW-BRANDING.md) for the appearance rules, review scope, and update notes.
 The branding is live at [ECW Mail](https://mail.easterncoloradoweekly.com). This is a custom source
 build, not a signed HQBase release. The original source, license, and attribution are preserved.
