@@ -5,6 +5,11 @@ Stable v1.4.7. It is a custom source build, not a vendor-signed HQBase release. 
 AGPL license, source link, and HQBase attribution. Review upstream Stable fixes before applying them.
 The upstream one-click updater installs official assets and can replace ECW changes.
 
+GitHub Actions runs CI and the dependency audit on pull requests. The audit also
+runs weekly on the default branch, `ecw-stable`. Keep **Publish Nightly candidate**
+disabled in this fork's Actions settings. HQBase publishes signed releases from
+its own repository. ECW deploys reviewed source builds.
+
 ## Outgoing size policy
 
 ECW budgets 5 MiB for a complete outgoing message.
